@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'vitest';
 import {
+  findReleaseThatSatisfiesInstalledJaspVersion,
   isNewerVersion,
   isPreRelease,
+  isReleaseCompatibleWithJasp,
   resolveReleaseStats,
 } from './releaseStats';
 import type { Asset, Repository } from './types';
@@ -915,5 +917,103 @@ describe('resolveReleaseStats', () => {
     });
 
     expect(info).toStrictEqual({ ...expected, repo });
+  });
+});
+
+describe('JASP ABI epoch compatibility', () => {
+  const mkRelease = (version: string, jaspVersionRange: string) => ({
+    version,
+    jaspVersionRange,
+    publishedAt: '2026-12-12T00:00:00Z',
+    assets: [
+      {
+        downloadUrl: `https://example.com/${version}.JASPModule`,
+        downloadCount: 1,
+        architecture: 'Flatpak_x86_64',
+      },
+    ],
+  });
+
+  test.for<[string, string, boolean]>([
+    // Pre-1.0.0 JASP (R 4.5.2 epoch)
+    ['0.95.1', '>=0.95.1', true],
+    ['0.96.5', '>=0.95.1', true],
+    ['0.94.0', '>=0.94.0', true],
+    ['0.96.5', '>=1.0.0', false],
+    // 1.0.0+ JASP (R 4.6.2 epoch)
+    ['1.0.0', '>=0.95.1', false],
+    ['1.0.0', '>=0.96.0', false],
+    ['1.0.0', '>=1.0.0', true],
+    ['1.0.0', '>=1.1.0', false],
+    ['1.1.0', '>=0.95.1', false],
+    ['1.1.0', '>=1.0.0', true],
+    ['1.1.0', '>=1.1.0', true],
+    // Missing or empty range
+    ['1.0.0', '', false],
+  ])('installed JASP %s with release range %s -> %s', ([
+    installedVersion,
+    jaspRange,
+    expected,
+  ]) => {
+    expect(
+      isReleaseCompatibleWithJasp(
+        mkRelease('0.96.9-beta.0', jaspRange),
+        installedVersion,
+      ),
+    ).toBe(expected);
+  });
+
+  test('selects epoch-matching release when R 4.5.2 and R 4.6.2 releases coexist', () => {
+    const r462 = mkRelease('0.96.9-beta.0', '>=1.0.0');
+    const r452 = mkRelease('0.96.6-beta.0', '>=0.95.1');
+
+    expect(
+      findReleaseThatSatisfiesInstalledJaspVersion([r462, r452], '0.96.5'),
+    ).toBe(r452);
+    expect(
+      findReleaseThatSatisfiesInstalledJaspVersion([r462, r452], '1.0.0'),
+    ).toBe(r462);
+    expect(
+      findReleaseThatSatisfiesInstalledJaspVersion([r452], '1.0.0'),
+    ).toBeUndefined();
+  });
+
+  test('resolveReleaseStats hides old R 4.5.2 stable release on JASP 1.0.0 and offers R 4.6.2 beta', () => {
+    const repo: Repository = {
+      id: 'jaspAnova',
+      name: 'ANOVA',
+      description: 'ANOVA module',
+      releases: [mkRelease('0.95.5-release.12', '>=0.95.1')],
+      preReleases: [
+        mkRelease('0.96.9-beta.0', '>=1.0.0'),
+        mkRelease('0.96.6-beta.0', '>=0.95.1'),
+      ],
+      releaseSource: 'jasp-stats-modules/jaspAnova',
+      organization: 'jasp-stats',
+      translations: {},
+      channels: ['jasp-modules'],
+    };
+
+    const stats100 = resolveReleaseStats(repo, {
+      installedJaspVersion: '1.0.0',
+      allowPreRelease: true,
+      arch: 'Flatpak_x86_64',
+      installedModules: {},
+      uninstallableModules: [],
+      insideQt: true,
+    });
+    expect(stats100.latestStableRelease).toBeUndefined();
+    expect(stats100.latestPreRelease?.version).toBe('0.96.9-beta.0');
+
+    const stats096 = resolveReleaseStats(repo, {
+      installedJaspVersion: '0.96.5',
+      allowPreRelease: true,
+      arch: 'Flatpak_x86_64',
+      installedModules: {},
+      uninstallableModules: [],
+      insideQt: true,
+    });
+    expect(stats096.latestStableRelease?.version).toBe('0.95.5-release.12');
+    expect(stats096.latestPreRelease?.version).toBe('0.96.6-beta.0');
   });
 });
