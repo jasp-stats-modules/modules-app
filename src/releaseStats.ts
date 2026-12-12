@@ -1,7 +1,10 @@
 import {
   compareBuild,
+  gte,
+  lt,
   major,
   minor,
+  minVersion,
   patch,
   prerelease,
   satisfies,
@@ -17,12 +20,80 @@ export function filterReleasesByArchitecture(
   );
 }
 
+export interface JaspAbiEpoch {
+  /** Semver range of installed JASP versions belonging to this ABI epoch. */
+  jaspRange: string;
+  /** Inclusive minimum release `jasp` version floor accepted by this epoch. */
+  minReleaseJaspVersion: string;
+  /** Optional exclusive upper bound on release `jasp` version floor. */
+  maxReleaseJaspVersion?: string;
+}
+
+/**
+ * ABI compatibility lookup table mapping installed JASP versions to the
+ * supported range of module release `jasp` floors (R / JAGS / binary ABI).
+ *
+ * Add a new entry whenever a JASP release breaks binary/R/JAGS compatibility
+ * so older modules are automatically hidden from newer JASP installs (and
+ * newer modules from older installs) without changing JASP Desktop or editing
+ * existing GitHub releases.
+ */
+export const JASP_ABI_EPOCHS: readonly JaspAbiEpoch[] = [
+  // R 4.5.2 + JAGS 4.x
+  {
+    jaspRange: '<1.0.0',
+    minReleaseJaspVersion: '0.0.0',
+    maxReleaseJaspVersion: '1.0.0',
+  },
+  // R 4.6.2 + JAGS 5.x
+  {
+    jaspRange: '>=1.0.0',
+    minReleaseJaspVersion: '1.0.0',
+  },
+];
+
+export function findAbiEpoch(
+  installedVersion: string,
+): JaspAbiEpoch | undefined {
+  return JASP_ABI_EPOCHS.find((epoch) =>
+    satisfies(installedVersion, epoch.jaspRange),
+  );
+}
+
+export function isReleaseCompatibleWithJasp(
+  release: Release,
+  installedVersion: string,
+): boolean {
+  const range = release.jaspVersionRange ?? '';
+  if (!satisfies(installedVersion, range)) {
+    return false;
+  }
+  const epoch = findAbiEpoch(installedVersion);
+  if (!epoch) {
+    return true;
+  }
+  const releaseMin = minVersion(range);
+  if (!releaseMin) {
+    return false;
+  }
+  if (lt(releaseMin, epoch.minReleaseJaspVersion)) {
+    return false;
+  }
+  if (
+    epoch.maxReleaseJaspVersion &&
+    gte(releaseMin, epoch.maxReleaseJaspVersion)
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function findReleaseThatSatisfiesInstalledJaspVersion(
   releases: Release[],
   installed_version: string,
 ): Release | undefined {
   return releases.find((release) =>
-    satisfies(installed_version, release.jaspVersionRange ?? ''),
+    isReleaseCompatibleWithJasp(release, installed_version),
   );
 }
 
