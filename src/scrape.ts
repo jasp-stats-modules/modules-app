@@ -9,6 +9,7 @@ import sharp from 'sharp';
 import { type SimpleGitProgressEvent, simpleGit } from 'simple-git';
 import { optimize } from 'svgo';
 import * as v from 'valibot';
+import { findAbiEpochIndexForReleaseRange } from './releaseStats';
 import type {
   Asset,
   BareRepository,
@@ -909,6 +910,12 @@ export function isDraftOrUntagged(
   return release.isDraft || release.tagName.startsWith('untagged-');
 }
 
+function getReleaseAbiEpochIndex(release: GqlRelease): number {
+  const frontmatter = parseReleaseFrontMatter(release.description ?? '');
+  const range = frontmatter.jasp || '>=0.95.0';
+  return findAbiEpochIndexForReleaseRange(range);
+}
+
 export function shouldContinuePagination(
   allReleases: GqlRelease[],
   hasNextPage: boolean,
@@ -936,21 +943,68 @@ export function shouldContinuePagination(
     // Occurs when first page of releases only contains drafts or pre-releases.
     return true;
   }
-  const stableCovered = checkAllArchitecturesCovered(
-    stableReleases,
-    expectedArchitectures,
-  );
-  if (stableCovered && preReleases.length === 0) {
-    // Never get next page if there are stable releases and no pre-releases
-    return false;
-  }
-  const preReleaseCovered = checkAllArchitecturesCovered(
-    preReleases,
-    expectedArchitectures,
-  );
 
-  // Stop as soon as both tracks have enough architecture coverage for their latest release.
-  return !(stableCovered && preReleaseCovered);
+  // Group releases by ABI epoch so a complete release in a newer epoch (e.g.
+  // `>=1.0.0`) does not stop pagination before older-epoch releases (e.g.
+  // `>=0.95.1` on page 2) have been fetched and architecture-covered.
+  const stableByEpoch = new Map<number, GqlRelease[]>();
+  const preByEpoch = new Map<number, GqlRelease[]>();
+  let maxSeenEpoch = 0;
+
+  for (const release of stableReleases) {
+    const epochIdx = getReleaseAbiEpochIndex(release);
+    if (epochIdx > maxSeenEpoch) maxSeenEpoch = epochIdx;
+    const list = stableByEpoch.get(epochIdx) ?? [];
+    list.push(release);
+    stableByEpoch.set(epochIdx, list);
+  }
+  for (const release of preReleases) {
+    const epochIdx = getReleaseAbiEpochIndex(release);
+    if (epochIdx > maxSeenEpoch) maxSeenEpoch = epochIdx;
+    const list = preByEpoch.get(epochIdx) ?? [];
+    list.push(release);
+    preByEpoch.set(epochIdx, list);
+  }
+
+  for (let epochIdx = 0; epochIdx <= maxSeenEpoch; epochIdx++) {
+    const epochStable = stableByEpoch.get(epochIdx) ?? [];
+    const epochPre = preByEpoch.get(epochIdx) ?? [];
+
+    // Releases arrive newest-first: if we have seen a newer ABI epoch, keep
+    // paginating until every older epoch also has a covered stable release.
+    if (epochIdx < maxSeenEpoch && epochStable.length === 0) {
+      return true;
+    }
+    if (
+      epochStable.length > 0 &&
+      !checkAllArchitecturesCovered(epochStable, expectedArchitectures)
+    ) {
+      return true;
+    }
+    if (
+      epochPre.length > 0 &&
+      !checkAllArchitecturesCovered(epochPre, expectedArchitectures)
+    ) {
+      return true;
+    }
+  }
+
+  const unknownStable = stableByEpoch.get(-1) ?? [];
+  if (
+    unknownStable.length > 0 &&
+    !checkAllArchitecturesCovered(unknownStable, expectedArchitectures)
+  ) {
+    return true;
+  }
+  const unknownPre = preByEpoch.get(-1) ?? [];
+  if (
+    unknownPre.length > 0 &&
+    !checkAllArchitecturesCovered(unknownPre, expectedArchitectures)
+  ) {
+    return true;
+  }
+
+  return false;
 }
 
 async function fetchAllReleasesForRepo(
