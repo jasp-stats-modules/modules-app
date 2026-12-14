@@ -2276,12 +2276,13 @@ describe('shouldContinuePagination', () => {
     tagName: string,
     isPrerelease: boolean,
     architectures: ExpectedArchitectures = ['Windows_x86-64'],
+    jaspRange = '>=0.95.0',
   ): GqlRelease => {
     const assetVersion = tagName.split('-')[0];
     return {
       tagName,
       publishedAt: '2025-01-01T00:00:00Z',
-      description: '---\njasp: >=0.95.0\n---\n',
+      description: `---\njasp: '${jaspRange}'\n---\n`,
       isDraft: false,
       isPrerelease,
       releaseAssets: {
@@ -2496,5 +2497,153 @@ describe('shouldContinuePagination', () => {
     expect(
       shouldContinuePagination(releases, true, expectedArchitectures),
     ).toBe(expectedResult);
+  });
+
+  describe('multi-epoch ABI pagination', () => {
+    test('continues past a complete >=1.0.0 stable release to find older <1.0.0 stable release', () => {
+      const releases = [
+        createGqlRelease(
+          '0.96.9-release.0_R-4-6-2_Release',
+          false,
+          EXPECTED_ARCHITECTURES,
+          '>=1.0.0',
+        ),
+        createGqlRelease(
+          '0.96.9-beta.1_R-4-6-2_Beta',
+          true,
+          EXPECTED_ARCHITECTURES,
+          '>=1.0.0',
+        ),
+      ];
+      expect(
+        shouldContinuePagination(releases, true, EXPECTED_ARCHITECTURES),
+      ).toBe(true);
+    });
+
+    test('stops once both >=1.0.0 and <1.0.0 stable releases cover all architectures', () => {
+      const releases = [
+        createGqlRelease(
+          '0.96.9-release.0_R-4-6-2_Release',
+          false,
+          EXPECTED_ARCHITECTURES,
+          '>=1.0.0',
+        ),
+        createGqlRelease(
+          '0.96.9-beta.1_R-4-6-2_Beta',
+          true,
+          EXPECTED_ARCHITECTURES,
+          '>=1.0.0',
+        ),
+        createGqlRelease(
+          '0.95.5-release.803_R-4-5-2_Release',
+          false,
+          EXPECTED_ARCHITECTURES,
+          '>=0.95.1',
+        ),
+      ];
+      expect(
+        shouldContinuePagination(releases, true, EXPECTED_ARCHITECTURES),
+      ).toBe(false);
+    });
+
+    test('continues when >=1.0.0 stable release is missing an architecture even if <1.0.0 stable is complete', () => {
+      const releases = [
+        createGqlRelease(
+          '0.96.9-release.0_R-4-6-2_Release',
+          false,
+          ['Windows_x86-64'],
+          '>=1.0.0',
+        ),
+        createGqlRelease(
+          '0.95.5-release.803_R-4-5-2_Release',
+          false,
+          EXPECTED_ARCHITECTURES,
+          '>=0.95.1',
+        ),
+      ];
+      expect(
+        shouldContinuePagination(releases, true, EXPECTED_ARCHITECTURES),
+      ).toBe(true);
+    });
+
+    test('continues when >=1.0.0 stable is complete but <1.0.0 stable is missing an architecture', () => {
+      const releases = [
+        createGqlRelease(
+          '0.96.9-release.0_R-4-6-2_Release',
+          false,
+          EXPECTED_ARCHITECTURES,
+          '>=1.0.0',
+        ),
+        createGqlRelease(
+          '0.95.5-release.803_R-4-5-2_Release',
+          false,
+          ['Windows_x86-64', 'Flatpak_x86_64'],
+          '>=0.95.1',
+        ),
+      ];
+      expect(
+        shouldContinuePagination(releases, true, EXPECTED_ARCHITECTURES),
+      ).toBe(true);
+    });
+
+    test('stops when >=1.0.0 only has complete pre-releases and <1.0.0 stable is already covered', () => {
+      const releases = [
+        createGqlRelease(
+          '0.96.9-beta.1_R-4-6-2_Beta',
+          true,
+          EXPECTED_ARCHITECTURES,
+          '>=1.0.0',
+        ),
+        createGqlRelease(
+          '0.95.5-release.803_R-4-5-2_Release',
+          false,
+          EXPECTED_ARCHITECTURES,
+          '>=0.95.1',
+        ),
+      ];
+      expect(
+        shouldContinuePagination(releases, true, EXPECTED_ARCHITECTURES),
+      ).toBe(false);
+    });
+
+    test('continues when <1.0.0 pre-releases are present but only partially covered', () => {
+      const releases = [
+        createGqlRelease(
+          '0.96.9-release.0_R-4-6-2_Release',
+          false,
+          EXPECTED_ARCHITECTURES,
+          '>=1.0.0',
+        ),
+        createGqlRelease(
+          '0.95.5-release.803_R-4-5-2_Release',
+          false,
+          EXPECTED_ARCHITECTURES,
+          '>=0.95.1',
+        ),
+        createGqlRelease(
+          '0.96.5-beta.8_R-4-5-2_Beta',
+          true,
+          ['Windows_x86-64'],
+          '>=0.95.1',
+        ),
+      ];
+      expect(
+        shouldContinuePagination(releases, true, EXPECTED_ARCHITECTURES),
+      ).toBe(true);
+    });
+
+    test('stops on a >=1.0.0-only module when no next page exists', () => {
+      const releases = [
+        createGqlRelease(
+          '0.96.9-release.0_R-4-6-2_Release',
+          false,
+          EXPECTED_ARCHITECTURES,
+          '>=1.0.0',
+        ),
+      ];
+      expect(
+        shouldContinuePagination(releases, false, EXPECTED_ARCHITECTURES),
+      ).toBe(false);
+    });
   });
 });

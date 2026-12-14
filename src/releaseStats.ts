@@ -60,6 +60,26 @@ export function findAbiEpoch(
   );
 }
 
+/**
+ * Returns the index in `JASP_ABI_EPOCHS` that owns a release's `jasp` version
+ * range floor (e.g. `>=0.95.1` -> 0, `>=1.0.0` -> 1), or `-1` if the range
+ * cannot be parsed or does not match any epoch.
+ */
+export function findAbiEpochIndexForReleaseRange(
+  jaspVersionRange: string,
+): number {
+  const releaseMin = minVersion(jaspVersionRange);
+  if (!releaseMin) {
+    return -1;
+  }
+  return JASP_ABI_EPOCHS.findIndex(
+    (epoch) =>
+      !lt(releaseMin, epoch.minReleaseJaspVersion) &&
+      (!epoch.maxReleaseJaspVersion ||
+        lt(releaseMin, epoch.maxReleaseJaspVersion)),
+  );
+}
+
 export function isReleaseCompatibleWithJasp(
   release: Release,
   installedVersion: string,
