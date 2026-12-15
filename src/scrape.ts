@@ -9,7 +9,7 @@ import sharp from 'sharp';
 import { type SimpleGitProgressEvent, simpleGit } from 'simple-git';
 import { optimize } from 'svgo';
 import * as v from 'valibot';
-import { findAbiEpochIndexForReleaseRange } from './releaseStats';
+import { findAbiEpochIndexForReleaseRange } from './releaseStats.ts';
 import type {
   Asset,
   BareRepository,

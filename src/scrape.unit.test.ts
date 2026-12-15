@@ -1,5 +1,7 @@
+import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path, { join } from 'node:path';
+import { promisify } from 'node:util';
 import { Octokit } from '@octokit/core';
 import { paginateGraphQL } from '@octokit/plugin-paginate-graphql';
 import { graphql, HttpResponse } from 'msw';
@@ -2645,5 +2647,18 @@ describe('shouldContinuePagination', () => {
         shouldContinuePagination(releases, false, EXPECTED_ARCHITECTURES),
       ).toBe(false);
     });
+  });
+});
+
+describe('scrape entrypoint', () => {
+  test('can be imported directly by Node.js native TypeScript loader', async () => {
+    const execFileAsync = promisify(execFile);
+    const scrapeUrl = new URL('./scrape.ts', import.meta.url).href;
+    const { stdout } = await execFileAsync(process.execPath, [
+      '--input-type=module',
+      '-e',
+      `const mod = await import(${JSON.stringify(scrapeUrl)}); console.log(typeof mod.shouldContinuePagination);`,
+    ]);
+    expect(stdout.trim()).toBe('function');
   });
 });
